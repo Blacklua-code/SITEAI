@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+</head>
+<body>
+<title>Терминал blacklua</title>
+<meta name="claude:search" content="Личный сайт-визитка в виде bash-терминала. Вводишь команды вроде telegram или instagram и получаешь ссылки на соцсети. Внутри есть пасхалки, матрица и игра змейка.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap">
+<style>
+/* одно окно: шапка, вывод, строка ввода, кнопки. Всегда тёмный, как Ubuntu */
+:root{--bg:#2b0a21;--bar:#1c0615;--fg:#eee6ea;--dim:#b296a8;--green:#8ae234;--blue:#85b7ee;--yellow:#fce94f;--red:#ff7a7a;--orange:#f08a4b;--font:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;color-scheme:dark}
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font:14px/1.55 var(--font)}
+#app{height:100%;display:flex;flex-direction:column}
+.pad{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+header{background:var(--bar);padding-block:8px;color:var(--dim);display:flex;gap:8px;align-items:center}
+header i{width:11px;height:11px;border-radius:50%;background:var(--orange)}
+header i+i{background:var(--yellow)}header i+i+i{background:var(--green)}
+header span{margin-left:8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#screen{flex:1;min-height:0;overflow-y:auto;padding-block:12px}
+.line{white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.55em}
+pre{margin:0;font:inherit;overflow-x:auto}
+a{color:var(--blue)}
+.g{color:var(--green)}.b{color:var(--blue)}.y{color:var(--yellow)}.r{color:var(--red)}.d{color:var(--dim)}.o{color:var(--orange)}
+#form{display:flex;gap:8px;align-items:baseline}
+#prompt{white-space:nowrap}
+#cmd{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--fg);font:16px var(--font);caret-color:var(--green);padding:0}
+#chips{display:flex;gap:8px;overflow-x:auto;padding-block:10px;background:var(--bar)}
+button{font:13px var(--font);background:none;color:var(--fg);border:1px solid var(--dim);padding:5px 10px;cursor:pointer;white-space:nowrap}
+button:hover,button:focus-visible{border-color:var(--green);color:var(--green)}
+#matrix{position:fixed;inset:0;width:100%;height:100%;background:#000;z-index:5}
+#pad{display:flex;gap:8px;justify-content:center;padding-block:8px}
+body.flip #app{transform:rotate(180deg)}
+/* телефон */
+pre{font-size:min(14px,calc((100vw - 34px) / 31));line-height:1.3;flex:none}
+pre.snake{font-size:min(14px,calc((100vw - 34px) / 26));line-height:1.2}
+button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#app.playing #screen{touch-action:none}
+a{overflow-wrap:anywhere}
+@media (max-width:480px){.host{display:none}}
+@media (pointer:coarse){
+  button{min-height:44px;padding:8px 14px;font-size:14px}
+  #pad button{flex:1;min-width:0;padding:8px 4px;font-size:18px}
+  #pad button:last-child{font-size:13px}
+  a{display:inline-block;padding-block:6px}
+}
+</style>
+
+<div id="app">
+  <header class="pad"><i></i><i></i><i></i><span>blacklua@portfolio: ~</span></header>
+  <main id="screen" class="pad">
+    <div id="out" aria-live="polite"></div>
+    <form id="form">
+      <label for="cmd" id="prompt"></label>
+      <input id="cmd" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send">
+    </form>
+  </main>
+  <div id="pad" class="pad" hidden>
+    <button data-k="ArrowLeft">←</button><button data-k="ArrowUp">↑</button><button data-k="ArrowDown">↓</button><button data-k="ArrowRight">→</button><button data-k="q">выход</button>
+  </div>
+  <nav id="chips" class="pad"></nav>
+</div>
+<canvas id="matrix" hidden></canvas>
+
+<script>
+/* ===== СЮДА ВПИШИ СВОИ ССЫЛКИ ===== */
+const LINKS = {
+  telegram:  "",   // например "https://t.me/твой_ник"
+  instagram: "",   // "https://instagram.com/твой_ник"
+  github:    "",   // "https://github.com/твой_ник"
+  vk:        "",
+  email:     ""    // просто адрес, без mailto:
+};
+/* ================================== */
+
+const $ = id => document.getElementById(id);
+const out = $("out"), screen = $("screen"), cmd = $("cmd");
+const desktop = matchMedia("(pointer:fine)").matches;
+const focusCmd = () => { if(desktop) cmd.focus(); };
+let cwd = "~", history = [], hi = 0, game = null, coffee = 0;
+
+function el(tag, text, cls){const e=document.createElement(tag); if(text!=null)e.textContent=text; if(cls)e.className=cls; return e}
+function print(text="", cls){const d=el("div",text,"line "+(cls||"")); out.appendChild(d); return d}
+function art(text, cls){const p=el("pre",text,cls); out.appendChild(p); return p}
+function bottom(){screen.scrollTop=screen.scrollHeight}
+function promptNode(){const s=el("span"); const who=el("span","blacklua","g"); who.append(el("span","@portfolio","host")); s.append(who,":",el("span",cwd,"b"),"$"); return s}
+function setPrompt(){$("prompt").replaceChildren(promptNode())}
+
+function social(name){
+  const v = LINKS[name];
+  if(!v){print(name+": ссылка ещё не добавлена (впиши её в LINKS в коде)","y"); return}
+  if(name==="email"){print("email: "+v,"g"); return}
+  const d=print("Открываю "+name+" → ","g"), a=el("a",v);
+  a.href=v; a.target="_blank"; a.rel="noopener"; d.appendChild(a);
+  try{window.open(v,"_blank","noopener")}catch(e){}
+}
+
+const FILES = {
+  "about.txt":"Привет! Я blacklua.\nУчу Python, копаюсь в железе и что-нибудь собираю.\nИщу старт в IT: тестирование, техподдержка, разметка данных, тексты.",
+  "skills.txt":"• Python (учу сам)\n• Уверенный пользователь ПК: Word, Excel, PowerPoint\n• Железо и DIY\n• Быстро учусь",
+  "projects.txt":"• Telegram-бот для управления виртуалками VirtualBox\n• Hackintosh на i3-4170 (GPU пока сопротивляется)",
+  ".secret":"Ты нашёл скрытый файл. Уважаю.\nПодсказка: попробуй matrix, sl, snake, sudo hire\nА ещё есть код: ↑ ↑ ↓ ↓ ← → ← → b a"
+};
+
+const C = {
+  help(){print("Команды:","y");
+    [["telegram, instagram, github, vk, email","мои контакты"],["about, skills, projects","обо мне"],["ls, cat, cd, pwd","файлы"],["neofetch, whoami, date, echo","система"],["snake","поиграть"],["clear, history","порядок"]]
+      .forEach(([c,t])=>{const d=print(""); d.append(el("span",c,"g")," — "+t)});
+    print("Ещё тут спрятаны пасхалки. Ищи сам.","d")},
+  about(){print(FILES["about.txt"])},
+  skills(){print(FILES["skills.txt"])},
+  projects(){print(FILES["projects.txt"])},
+  social(){Object.keys(LINKS).forEach(social)},
+  ls(a){if(cwd!=="~"){print("пусто. совсем.","d");return}
+    const names=Object.keys(FILES).filter(f=>a.some(x=>x.startsWith("-")&&x.includes("a"))||f[0]!==".");
+    print(names.join("  ")+"  secrets/","b")},
+  cat(a){const f=a[0];
+    if(!f){print("  /\\_/\\\n ( o.o )  мяу. какой файл читать?\n  > ^ <");return}
+    if(cwd==="~"&&Object.hasOwn(FILES,f))print(FILES[f]); else print("cat: "+f+": нет такого файла","r")},
+  cd(a){const d=a[0]||"~";
+    if(d==="~"||d===".."||d==="/")cwd="~";
+    else if(cwd==="~"&&/^secrets\/?$/.test(d)){cwd="~/secrets"; print("Тут ничего нет. Или есть? (напиши: unlock)","d")}
+    else print("cd: "+d+": нет такой папки","r"); setPrompt()},
+  unlock(){if(cwd==="~")print("unlock: тут нечего открывать","r"); else print("🏆 Ачивка: «Дотошный тестировщик». Такого надо брать на работу.","y")},
+  pwd(){print(cwd.replace("~","/home/blacklua"))},
+  whoami(){print("guest — но очень любопытный")},
+  date(){print(new Date().toLocaleString("ru-RU"))},
+  echo(a){print(a.join(" "))},
+  history(){history.forEach((h,i)=>print((i+1)+"  "+h))},
+  clear(){out.replaceChildren()},
+  neofetch(){art("   .--.      blacklua@portfolio\n  |o_o |     ------------------\n  |:_/ |     OS: Человек 19.0 LTS\n //   \\ \\    Shell: bash (почти настоящий)\n(|     | )   Язык: Python (загружается...)\n/'\\_ _/`\\    Хобби: железо, DIY\n\\___)=(___/  Статус: открыт к предложениям","o")},
+  sudo(a){const s=a.join(" ").toLowerCase();
+    if(s==="hire"||s.startsWith("hire ")){art("╔══════════════════════╗\n║   ОФФЕР ОТПРАВЛЕН!  ║\n╚══════════════════════╝","g"); print("Шутка. Но ты можешь написать мне по-настоящему:"); social("telegram")}
+    else if(s.startsWith("rm"))C.rm(["-rf","/"]);
+    else print("guest не в списке sudoers. Об этом инциденте будет доложено маме.","r")},
+  rm(a){if(!a.join(" ").includes("-rf")){print("rm: руки прочь от моих файлов","r");return}
+    let i=0; const list=["/bin","/home","/usr/мемы","/etc/нервы","/var/сон"];
+    const t=setInterval(()=>{ if(i<list.length)print("удаляю "+list[i++]+" ...","r"); else{clearInterval(t); print("Ладно, шучу. Всё на месте 😄","g")} bottom()},350)},
+  sl(){const p=art("","y"); const train=["      ====        ________","  _D _|  |_______/        \\__","   |(_)---  |   H\\________/ |","   /     |  |   H  |  |     |","  |______|__|___H__|__|_____|","   (O)-(O)-(O)    (O)---(O)  "]; let x=40;
+    const t=setInterval(()=>{p.textContent=train.map(l=>x>0?" ".repeat(x)+l:l.slice(-x)).join("\n"); if(--x<-32||!p.isConnected){clearInterval(t); p.textContent="Чух-чух. Ты хотел написать ls?"} bottom()},60)},
+  coffee(){coffee++; art("   ( (\n    ) )\n  ........\n  |      |]\n  \\      /\n   `----'","o"); print(coffee<3?"Держи кофе №"+coffee:"Это уже "+coffee+"-я чашка. Может, поспать?")},
+  cowsay(a){const s=(a.join(" ")||"Муу-lua").slice(0,30); art(" "+"_".repeat(s.length+2)+"\n< "+s+" >\n "+"-".repeat(s.length+2)+"\n    \\   ^__^\n     \\  (oo)\\_______\n        (__)\\       )\\/\\\n            ||----w |\n            ||     ||")},
+  vim(){print("Ты вошёл в vim. Теперь ты тут живёшь. (подсказка: :q)","y")},
+  ":q"(){print("Фух, выбрался. Мало кому удаётся.","g")},
+  exit(){print("Выхода нет. Это же портфолио 🙂","y")},
+  python(){print(">>> import job\nModuleNotFoundError: No module named 'job'\n>>> # помоги исправить: напиши sudo hire","y")},
+  ping(){print("pong 🏓  время=0.0 мс (потому что я всё выдумал)")},
+  hack(){const steps=["Подключаюсь к Пентагону...","Обхожу файрвол...","Подбираю пароль: qwerty123...","ДОСТУП РАЗРЕШЁН: скачан рецепт борща"]; steps.forEach((s,i)=>setTimeout(()=>{print(s,"g");bottom()},i*600))},
+  flip(){document.body.classList.add("flip"); print("Переворот! Вернётся через 4 секунды"); setTimeout(()=>document.body.classList.remove("flip"),4000)},
+  matrix(){matrix()},
+  snake(){snake()}
+};
+["telegram","instagram","github","vk","email"].forEach(n=>C[n]=()=>social(n));
+const ALIAS={tg:"telegram","телеграм":"telegram","тг":"telegram",inst:"instagram",ig:"instagram","инста":"instagram","инстаграм":"instagram",git:"github","вк":"vk",mail:"email","помощь":"help","привет":"hello",nano:"vim",":q!":":q",":wq":":q",contacts:"social",python3:"python"};
+C.hello=()=>print("И тебе привет! Напиши help","g");
+
+const RU="йцукенгшщзхъфывапролджэячсмитьбю", EN="qwertyuiop[]asdfghjkl;'zxcvbnm,.";
+function run(line){
+  const d=print(""); d.append(promptNode()," "+line);
+  const parts=line.trim().split(/\s+/); if(!parts[0])return;
+  history.push(line); hi=history.length;
+  let n=parts[0].toLowerCase(); n=ALIAS[n]||n;
+  if(!Object.hasOwn(C,n)){
+    const fixed=[...n].map(ch=>EN[RU.indexOf(ch)]||ch).join("");
+    if(Object.hasOwn(C,fixed)){print("Раскладку переключи 😉 Выполняю: "+fixed,"d"); n=fixed}
+  }
+  if(Object.hasOwn(C,n))C[n](parts.slice(1));
+  else print("bash: "+parts[0]+": команда не найдена. Напиши help","r");
+}
+
+function matrix(){
+  const c=$("matrix"); c.hidden=false; cmd.blur();
+  c.width=innerWidth; c.height=innerHeight;
+  const x=c.getContext("2d"), drops=Array.from({length:Math.ceil(c.width/14)},()=>Math.random()*-50);
+  const t=setInterval(()=>{x.fillStyle="rgba(0,0,0,.08)";x.fillRect(0,0,c.width,c.height);x.fillStyle="#8ae234";x.font="14px monospace";
+    drops.forEach((y,i)=>{x.fillText(String.fromCharCode(0x30A0+Math.random()*96),i*14,y*14); drops[i]=y*14>c.height&&Math.random()>.97?0:y+1})},50);
+  const stop=e=>{e.preventDefault(); clearInterval(t); c.hidden=true; removeEventListener("keydown",stop,true); c.onclick=null; print("Проснись, Нео... (ты вышел из матрицы)","g"); focusCmd(); bottom()};
+  setTimeout(()=>{addEventListener("keydown",stop,true); c.onclick=stop},300);
+}
+
+function snake(){
+  const W=20,H=12, p=art("","snake g");
+  let body=[[5,6],[4,6],[3,6]], dir=[1,0], next=dir, food=[12,6], score=0;
+  const on=(a,q)=>a[0]===q[0]&&a[1]===q[1];
+  function draw(){let s="+"+"--".repeat(W)+"+\n"; for(let y=0;y<H;y++){s+="|"; for(let x=0;x<W;x++)s+=body.some(b=>on(b,[x,y]))?"██":on(food,[x,y])?"<>":"  "; s+="|\n"} p.textContent=s+"+"+"--".repeat(W)+"+\nОчки: "+score+(desktop?"   стрелки/WASD, q — выход":"   свайпы/кнопки")}
+  function end(msg){clearInterval(game.t); game=null; $("pad").hidden=true; $("form").hidden=false; print(msg+" Очки: "+score,"y"); $("app").classList.remove("playing"); focusCmd(); bottom()}
+  function tick(){dir=next; const h=[body[0][0]+dir[0],body[0][1]+dir[1]];
+    const eat=on(h,food), rest=eat?body:body.slice(0,-1);
+    if(h[0]<0||h[0]>=W||h[1]<0||h[1]>=H||rest.some(b=>on(b,h)))return end("Game over!");
+    body=[h,...rest];
+    if(eat){score++; if(body.length===W*H)return end("Ты прошёл змейку!"); do{food=[Math.random()*W|0,Math.random()*H|0]}while(body.some(b=>on(b,food)))}
+    draw()}
+  const D={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0],KeyW:[0,-1],KeyS:[0,1],KeyA:[-1,0],KeyD:[1,0]};
+  game={key(k){if(k==="q"||k==="KeyQ"||k==="Escape")return end("Выход."); const v=D[k]; if(v&&(v[0]!==-dir[0]||v[1]!==-dir[1]))next=v}, t:setInterval(tick,160)};
+  $("form").hidden=true; $("pad").hidden=false; $("app").classList.add("playing"); cmd.blur(); draw(); bottom();
+}
+
+const KONAMI="ArrowUp,ArrowUp,ArrowDown,ArrowDown,ArrowLeft,ArrowRight,ArrowLeft,ArrowRight,KeyB,KeyA"; let keys=[];
+addEventListener("keydown",e=>{
+  keys=[...keys,e.code].slice(-10);
+  if(game){e.preventDefault(); game.key(e.code); return}
+  if(keys.join()===KONAMI){keys=[]; cmd.value=""; e.preventDefault(); art("★ 30 ЖИЗНЕЙ АКТИВИРОВАНО ★\nТы настоящий олдскул.","y"); bottom()}
+});
+document.querySelectorAll("#pad button").forEach(b=>b.onclick=()=>game&&game.key(b.dataset.k));
+
+$("form").onsubmit=e=>{e.preventDefault(); const v=cmd.value; cmd.value=""; run(v); bottom()};
+cmd.onkeydown=e=>{
+  if(e.key==="ArrowUp"||e.key==="ArrowDown"){e.preventDefault(); hi=Math.max(0,Math.min(history.length,hi+(e.key==="ArrowUp"?-1:1))); cmd.value=history[hi]||""}
+  else if(e.key==="Tab"&&cmd.value){const m=[...Object.keys(C),...Object.keys(FILES)], w=cmd.value.split(" "), last=w.pop(), f=m.find(x=>x.startsWith(last)); if(last&&f){e.preventDefault(); cmd.value=[...w,f].join(" ")}}
+  else if(e.ctrlKey&&e.code==="KeyL"){e.preventDefault(); C.clear()}
+};
+screen.onclick=e=>{if(!game&&!String(getSelection())&&e.target.tagName!=="A")cmd.focus()};
+["help","telegram","instagram","about","ls -a","neofetch","snake","matrix"].forEach(c=>{const b=el("button",c); b.type="button"; b.onclick=()=>{if(game)return; run(c); bottom()}; $("chips").appendChild(b)});
+
+/* свайпы для змейки */
+let touch=null;
+screen.addEventListener("touchstart",e=>{touch=e.touches[0]},{passive:true});
+screen.addEventListener("touchend",e=>{if(!game||!touch)return; const t=e.changedTouches[0], x=t.clientX-touch.clientX, y=t.clientY-touch.clientY; touch=null;
+  if(Math.max(Math.abs(x),Math.abs(y))<24)return; game.key(Math.abs(x)>Math.abs(y)?(x>0?"ArrowRight":"ArrowLeft"):(y>0?"ArrowDown":"ArrowUp"))},{passive:true});
+/* экранная клавиатура не должна закрывать строку ввода */
+if(window.visualViewport){const fit=()=>{ if(visualViewport.scale>1.01)return; const full=visualViewport.height>=innerHeight-80; $("app").style.height=full?"":visualViewport.height+"px"; if(!full){scrollTo(0,0); bottom()}}; visualViewport.addEventListener("resize",fit)}
+focusCmd();
+
+setPrompt();
+art("┌─────────────────────────┐\n│  BLACKLUA  //  terminal │\n└─────────────────────────┘","o");
+print("Добро пожаловать! Напиши help или telegram.");
+print("");
+</script>
+
+</body>
+</html>
