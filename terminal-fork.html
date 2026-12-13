@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <style>body{margin:0}[hidden]{display:none!important}</style>
 </head>
 <body>
@@ -35,6 +35,19 @@ button:hover,button:focus-visible{border-color:var(--green);color:var(--green)}
 #matrix{position:fixed;inset:0;width:100%;height:100%;background:#000;z-index:5}
 #pad{display:flex;gap:8px;justify-content:center;padding-block:8px}
 body.flip #app{transform:rotate(180deg)}
+/* телефон */
+pre{font-size:min(14px,calc((100vw - 34px) / 31));line-height:1.3;flex:none}
+pre.snake{font-size:min(14px,calc((100vw - 34px) / 26));line-height:1.2}
+button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#app.playing #screen{touch-action:none}
+a{overflow-wrap:anywhere}
+@media (max-width:480px){.host{display:none}}
+@media (pointer:coarse){
+  button{min-height:44px;padding:8px 14px;font-size:14px}
+  #pad button{flex:1;min-width:0;padding:8px 4px;font-size:18px}
+  #pad button:last-child{font-size:13px}
+  a{display:inline-block;padding-block:6px}
+}
 </style>
 
 <div id="app">
@@ -43,7 +56,7 @@ body.flip #app{transform:rotate(180deg)}
     <div id="out" aria-live="polite"></div>
     <form id="form">
       <label for="cmd" id="prompt"></label>
-      <input id="cmd" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus>
+      <input id="cmd" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send">
     </form>
   </main>
   <div id="pad" class="pad" hidden>
@@ -66,13 +79,15 @@ const LINKS = {
 
 const $ = id => document.getElementById(id);
 const out = $("out"), screen = $("screen"), cmd = $("cmd");
+const desktop = matchMedia("(pointer:fine)").matches;
+const focusCmd = () => { if(desktop) cmd.focus(); };
 let cwd = "~", history = [], hi = 0, game = null, coffee = 0;
 
 function el(tag, text, cls){const e=document.createElement(tag); if(text!=null)e.textContent=text; if(cls)e.className=cls; return e}
 function print(text="", cls){const d=el("div",text,"line "+(cls||"")); out.appendChild(d); return d}
 function art(text, cls){const p=el("pre",text,cls); out.appendChild(p); return p}
 function bottom(){screen.scrollTop=screen.scrollHeight}
-function promptNode(){const s=el("span"); s.append(el("span","blacklua@portfolio","g"),":",el("span",cwd,"b"),"$"); return s}
+function promptNode(){const s=el("span"); const who=el("span","blacklua","g"); who.append(el("span","@portfolio","host")); s.append(who,":",el("span",cwd,"b"),"$"); return s}
 function setPrompt(){$("prompt").replaceChildren(promptNode())}
 
 function social(name){
@@ -163,16 +178,16 @@ function matrix(){
   const x=c.getContext("2d"), drops=Array.from({length:Math.ceil(c.width/14)},()=>Math.random()*-50);
   const t=setInterval(()=>{x.fillStyle="rgba(0,0,0,.08)";x.fillRect(0,0,c.width,c.height);x.fillStyle="#8ae234";x.font="14px monospace";
     drops.forEach((y,i)=>{x.fillText(String.fromCharCode(0x30A0+Math.random()*96),i*14,y*14); drops[i]=y*14>c.height&&Math.random()>.97?0:y+1})},50);
-  const stop=e=>{e.preventDefault(); clearInterval(t); c.hidden=true; removeEventListener("keydown",stop,true); c.onclick=null; print("Проснись, Нео... (ты вышел из матрицы)","g"); cmd.focus(); bottom()};
+  const stop=e=>{e.preventDefault(); clearInterval(t); c.hidden=true; removeEventListener("keydown",stop,true); c.onclick=null; print("Проснись, Нео... (ты вышел из матрицы)","g"); focusCmd(); bottom()};
   setTimeout(()=>{addEventListener("keydown",stop,true); c.onclick=stop},300);
 }
 
 function snake(){
-  const W=20,H=12, p=art("","g");
+  const W=20,H=12, p=art("","snake g");
   let body=[[5,6],[4,6],[3,6]], dir=[1,0], next=dir, food=[12,6], score=0;
   const on=(a,q)=>a[0]===q[0]&&a[1]===q[1];
-  function draw(){let s="+"+"--".repeat(W)+"+\n"; for(let y=0;y<H;y++){s+="|"; for(let x=0;x<W;x++)s+=body.some(b=>on(b,[x,y]))?"██":on(food,[x,y])?"<>":"  "; s+="|\n"} p.textContent=s+"+"+"--".repeat(W)+"+\nОчки: "+score+"   стрелки/WASD, q — выход"}
-  function end(msg){clearInterval(game.t); game=null; $("pad").hidden=true; $("form").hidden=false; print(msg+" Очки: "+score,"y"); cmd.focus(); bottom()}
+  function draw(){let s="+"+"--".repeat(W)+"+\n"; for(let y=0;y<H;y++){s+="|"; for(let x=0;x<W;x++)s+=body.some(b=>on(b,[x,y]))?"██":on(food,[x,y])?"<>":"  "; s+="|\n"} p.textContent=s+"+"+"--".repeat(W)+"+\nОчки: "+score+(desktop?"   стрелки/WASD, q — выход":"   свайпы/кнопки")}
+  function end(msg){clearInterval(game.t); game=null; $("pad").hidden=true; $("form").hidden=false; print(msg+" Очки: "+score,"y"); $("app").classList.remove("playing"); focusCmd(); bottom()}
   function tick(){dir=next; const h=[body[0][0]+dir[0],body[0][1]+dir[1]];
     const eat=on(h,food), rest=eat?body:body.slice(0,-1);
     if(h[0]<0||h[0]>=W||h[1]<0||h[1]>=H||rest.some(b=>on(b,h)))return end("Game over!");
@@ -181,7 +196,7 @@ function snake(){
     draw()}
   const D={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0],KeyW:[0,-1],KeyS:[0,1],KeyA:[-1,0],KeyD:[1,0]};
   game={key(k){if(k==="q"||k==="KeyQ"||k==="Escape")return end("Выход."); const v=D[k]; if(v&&(v[0]!==-dir[0]||v[1]!==-dir[1]))next=v}, t:setInterval(tick,160)};
-  $("form").hidden=true; $("pad").hidden=false; cmd.blur(); draw(); bottom();
+  $("form").hidden=true; $("pad").hidden=false; $("app").classList.add("playing"); cmd.blur(); draw(); bottom();
 }
 
 const KONAMI="ArrowUp,ArrowUp,ArrowDown,ArrowDown,ArrowLeft,ArrowRight,ArrowLeft,ArrowRight,KeyB,KeyA"; let keys=[];
@@ -200,6 +215,15 @@ cmd.onkeydown=e=>{
 };
 screen.onclick=e=>{if(!game&&!String(getSelection())&&e.target.tagName!=="A")cmd.focus()};
 ["help","telegram","instagram","about","ls -a","neofetch","snake","matrix"].forEach(c=>{const b=el("button",c); b.type="button"; b.onclick=()=>{if(game)return; run(c); bottom()}; $("chips").appendChild(b)});
+
+/* свайпы для змейки */
+let touch=null;
+screen.addEventListener("touchstart",e=>{touch=e.touches[0]},{passive:true});
+screen.addEventListener("touchend",e=>{if(!game||!touch)return; const t=e.changedTouches[0], x=t.clientX-touch.clientX, y=t.clientY-touch.clientY; touch=null;
+  if(Math.max(Math.abs(x),Math.abs(y))<24)return; game.key(Math.abs(x)>Math.abs(y)?(x>0?"ArrowRight":"ArrowLeft"):(y>0?"ArrowDown":"ArrowUp"))},{passive:true});
+/* экранная клавиатура не должна закрывать строку ввода */
+if(window.visualViewport){const fit=()=>{ if(visualViewport.scale>1.01)return; const full=visualViewport.height>=innerHeight-80; $("app").style.height=full?"":visualViewport.height+"px"; if(!full){scrollTo(0,0); bottom()}}; visualViewport.addEventListener("resize",fit)}
+focusCmd();
 
 setPrompt();
 art("┌─────────────────────────┐\n│  BLACKLUA  //  terminal │\n└─────────────────────────┘","o");
